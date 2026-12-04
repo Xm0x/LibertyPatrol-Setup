@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="300" viewBox="0 0 1200 300" role="img" aria-labelledby="title desc">
+  <title id="title">LibertyPatrol Setup for GTA IV</title>
+  <desc id="desc">Source code of the LibertyPatrol installer for GTA IV. The Setup window starts a Python worker, which finds GTA IV and backs up every file before it writes plugins and update files.</desc>
+  <defs>
+    <marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M1 1 9 5 1 9Z" fill="#f0574e"/>
+    </marker>
+  </defs>
+
+  <rect x="1" y="1" width="1198" height="298" rx="24" fill="#140e0c" stroke="#362e2c" stroke-width="2"/>
+
+  <g id="title-block" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif">
+    <text x="64" y="146" font-size="60" font-weight="700" fill="#efeae6" letter-spacing="-1">LibertyPatrol Setup</text>
+    <text x="64" y="194" font-size="28" fill="#aba39e">for GTA IV: The Complete Edition</text>
+  </g>
+
+  <g id="project-proof" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif">
+    <g transform="translate(700 18)">
+      <rect width="436" height="72" rx="12" fill="#231b18" stroke="#362e2c" stroke-width="2"/>
+      <text x="22" y="31" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="20" fill="#efeae6">LibertyPatrol-Setup.exe</text>
+      <text x="22" y="56" font-size="18" fill="#aba39e">checks its own files, shows the choices</text>
+    </g>
+    <path d="M918 92v20" stroke="#f0574e" stroke-width="3" marker-end="url(#head)"/>
+    <g transform="translate(700 114)">
+      <rect width="436" height="72" rx="12" fill="#231b18" stroke="#362e2c" stroke-width="2"/>
+      <text x="22" y="31" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="20" fill="#efeae6">backend.py</text>
+      <text x="22" y="56" font-size="18" fill="#aba39e">finds GTA IV, plans every copy</text>
+    </g>
+    <path d="M918 188v20" stroke="#f0574e" stroke-width="3" marker-end="url(#head)"/>
+    <g transform="translate(700 210)">
+      <rect width="436" height="72" rx="12" fill="#231b18" stroke="#362e2c" stroke-width="2"/>
+      <text x="22" y="31" font-size="20" font-weight="600" fill="#efeae6">Your GTA IV folder</text>
+      <text x="22" y="56" font-size="18" fill="#aba39e">backup first, then plugins/ and update/</text>
+    </g>
+  </g>
+</svg>
