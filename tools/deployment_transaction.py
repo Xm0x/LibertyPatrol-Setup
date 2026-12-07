@@ -9,16 +9,21 @@ import shutil
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 
-# SHA256 of every stock copy an earlier release shipped (0.1 to 0.6.1, and the
+# SHA256 of every stock copy an earlier release shipped (0.1 to 0.6.3, and the
 # first LibertyCityPlates 0.1.2 build) that differs from the current file.
 # Existing scripts and tools are kept on upgrade unless they still match one of
 # these exactly. When a release changes one of them, add the replaced copy here.
 _EARLIER_STOCK = {
     'plugins/LibertyPatrol/Callouts/armed_carjacking.lua': frozenset((
+        '4a34321f94e33de2fce37ec3c4916a0f07f1891a6624ecb23bab18909955ccf3',
         '548e5b5bc4a0bb4f2099bf1e6b6764a41bd2d1dc1787003dc991631a157dac43',
         '9b36eaa05c59bf640df254ce3d3fac73b08a554ff8f200386ab27e5236820f04',
     )),
+    'plugins/LibertyPatrol/Callouts/armoured_truck_robbery.lua': frozenset((
+        '532563e9aa2f2a5c018f8a3d35511e4337c80011a0cd9af5b323db81f31c92ce',
+    )),
     'plugins/LibertyPatrol/Callouts/bar_fight.lua': frozenset((
+        '068174e13ba4edd56bc806f80b2892606d7a8235cbcb8a256eb333d2778aab33',
         '5e1f225b22d569f9d1e1c9eb1fd34c5b5a97eb91aa52e3dadf6289c5fe06a316',
         '7ea2100a2a7b570ee5c33c7b33514f2d8b19d190044d31bc79300db6c92d0982',
         'a11d5e39ea223ae421b924ac605fc7c3d59f488c740363de24a19a4988675e18',
@@ -29,49 +34,63 @@ _EARLIER_STOCK = {
         '1b28ce65161ed69018eba39b6ad65dc66f90eebc894b6df2d3cc94cfa7d39b76',
         '25c0cd6ce5a18cac4ff5fc24b62e97aef07ee764940299fcba123976306fd160',
         '38608def4e5ce875bc8da4ee35091bc93ab2a5c175bd99188f2b6708e73b3013',
+        '51df8e800d49288f2abcb767990ac4af508543cf7a975bfa3ac957bbb72f3a40',
         'eef7a91fdd4bb38789740cce75c28ad873d98783f844d1483159ef93a729f03a',
     )),
     'plugins/LibertyPatrol/Callouts/domestic_disturbance.lua': frozenset((
         '26f0820b4c78a74373a3b3e6af50940d5de4bc6f0364e1992971061919ec43ac',
         '7a84ae421e5e2266abefbc759003c4e1068270d367ae76a0c209e51c0c066a15',
         '876de877c8577b094553b0fcef823446b36170c21e4c02ce209757b1f6730922',
+        '9e5b6b572629d377aecfeb883d1a1c67fe47d0095338c5b5c68212287b9613cf',
         'a439e8713a628ac9db210b89bfdf8dd3a0ab1c0a88025e648159bbe9bba69575',
     )),
     'plugins/LibertyPatrol/Callouts/drug_deal.lua': frozenset((
         '23ae9e989a8eac5cb71de479738f8a9751b4732e83ba89d6e37c9d10e823d5ae',
         '58b24380fbf190536ae120516c6d5c887b633a19795447bd509ae93ba93e2ccc',
+        '6ea63c3071b9a10631f0d2365f84fdcaad9cbe40a583446174fe255491b3e164',
     )),
     'plugins/LibertyPatrol/Callouts/drunk_disorderly.lua': frozenset((
         '3a792bad0efb145b66be84e4c5bbffc16b610c37366f156fc9a16c58135e8c36',
+        '4399605257e76c1b1ed78269ab69974a628c62ae3c39d91f898a99abfc20b501',
         'e9f364a599731a95d94625e7552256e2a19e81fe5035f23a9a4eef81711d642d',
         'fc1c3576d024733dd55484ee39c1b4b2ed0ef1cfdf6883d579d428df44bfd745',
     )),
     'plugins/LibertyPatrol/Callouts/fight_in_progress.lua': frozenset((
+        '4ae192f9bf12b1b1e7d18da0bc0a36c53b2c70f9c87f25a8cf3cdfeb5dcc6eb1',
         '7e1b41c8c0a672a33c411bff63b3d75a4d7816751b97ebfdcfbbff86562360f1',
         '9bf8536440869324e986358bc0dd1f540d0464d11b8b778ac4e633b458e90b99',
         'be656a20f182e19c675e7ed6ffe00089cee2dfe8006430abe13c6b761e2f1578',
     )),
+    'plugins/LibertyPatrol/Callouts/homeless_camp.lua': frozenset((
+        '3c5fdf397834df1891990fdcf753586bc0882e45f17d283321f017189d17e372',
+    )),
     'plugins/LibertyPatrol/Callouts/kidnapping.lua': frozenset((
+        '03396b47daf587c231421223c96eb4770e2733c1dbc80410c9356cbe34e18a4f',
         '3ba1c201a4d193d046ebe347ca352dd4c0aa765c21afd8b661e91469649f5b2c',
         'd1abc640d4e529052c81f06486d54d891290559a691dc84877ae390703dc0c25',
     )),
     'plugins/LibertyPatrol/Callouts/noise_complaint.lua': frozenset((
+        '09f7dbcca4f8464bf390a2b7025f1f279f7aeb55b863fcfd447a1b585223d0dc',
         'a2e0aebab9ab3686f2eaee0af31d2d6f41beba6506cb6adae5ad284540232d75',
         'a4e751ca6824b282a0570eb6d61d1219e56e686f11ea7dd3cf0cb7902f4fa282',
     )),
     'plugins/LibertyPatrol/Callouts/officer_assistance.lua': frozenset((
+        '647a72b7fd625a022668bf53b38eb00a3fc04e87fcb264670005186d49b09835',
         '781156e683e874f21d5bd8be0067bc38ce218141e28f5422ebf03832020b89be',
         'e03f07510195ddd09bb497081bfce2c0f7f388c58508ed4399027893e1a0b8a5',
     )),
     'plugins/LibertyPatrol/Callouts/officer_down.lua': frozenset((
         '43021cb86b7af578a4a0384a8bf9d0f9e609edf7c3e33ba598442a0495ac72f5',
         '93affbc26b031a74297754596f5d7d595dab84b4fdfe1a8bc4c6541237964c16',
+        'b977ad8d36c5fb2ccd3332fbce568696a18159dfabd9ad66e2d3183631059c0d',
     )),
     'plugins/LibertyPatrol/Callouts/prisoner_escape.lua': frozenset((
         '14083954647c0edc81305ee50c1ade89e60bca5e636bd4e52b796b47abf346c7',
+        '5085d92eafd31a8c00b210e5f3e182060b987c5ca0eeaccb1165abbcbbd7b0f2',
         'e9d188fc62f9842b4e2918d909c4783e7740f8de0c757f6cb1e2663554647e76',
     )),
     'plugins/LibertyPatrol/Callouts/property_damage.lua': frozenset((
+        '1adfeb36aab3fc80af37e47e2a372301a7354508cc86bd5c43cf7f776677f6bd',
         '8fed09dbf8d8c3aa0c59ef6b943e46b0ad008d1e235f8343e8050cff77efb169',
         'c8a679fe736260379180e1950734804b21849b9614ee1574c4155dc4c6d41e9b',
     )),
@@ -80,15 +99,18 @@ _EARLIER_STOCK = {
         '892e3f3684491700bfdff1b8e2778f697b834f2bf55f92cedef85b88afc7f498',
         '8f26bfeae82f7894168715af871849e3cb378f5c881476d86135a0d19e6123f3',
         '93666283690e1da67ec6ca9e1d9bfd21489297a07bfc0e396700fac5b32c4789',
+        'a6f413a57e715cb3a0f7d14b545590163820e6ea4727ed4e6b41287ce5dc46fa',
         'aa9417166d415c8e98bc262e2f4a5b5f0e5f4fc64b16f93d4f7bd2b9583b421e',
         'af3b808011497d2306c8cffc6d2dad2916e2b6e37a306af61d779472b6255d4a',
     )),
     'plugins/LibertyPatrol/Callouts/stolen_vehicle.lua': frozenset((
+        '0b4c971de0c697effd33cf6b3f9dff787a62342b30e8fe77a4fbd5b8b565ce80',
         '11a44787c2f0ad75c3f0f9268fcb431dc48df6680f9cb551b945e72fe8fb7507',
         '5be63b50ae4f6dfaa3e018b88d6042f751867d8883881b6fbbb0e635ec71af47',
         'c1efb7e767a349c56c143cfd8dda3e5db5aec75053888dfa40e2d1208b00e977',
     )),
     'plugins/LibertyPatrol/Callouts/street_takeover.lua': frozenset((
+        '051ef5683202c81b107b36d23c4a75afff333ab51b394b232d34324fe73052ce',
         '332813d78e5bc468f9e3d9ed2214dc8a456bff8e8aee3063662a5a10c62e6d17',
         '8f4bde7c59cac868f1b39c1c44abd4f3ca737a6962439f1c0f08cb0af2c8024f',
     )),
@@ -96,27 +118,33 @@ _EARLIER_STOCK = {
         '372817284ed7c6a4efdb0ed69d38c302e541e1e55d99918bccd99a9d6404eba4',
         '6d2f6892e4b7b7f9ee68819962510f0e1efb9951e9a4e26fb87ffe543084d0e7',
         '910300404e2e5ccf228a565c0fd989648775a78436e3d893fb98991049af5905',
+        'dce46608d2db89e0f585cdfeedcc7123642a522429b4fa8847b1c35ca5bbea6f',
     )),
     'plugins/LibertyPatrol/Callouts/suspicious_person.lua': frozenset((
         '4ce4245ba1ff771225bd36f68401087064886d4e9c9c9d5ea7f9527eaea2f1dd',
         '4f9cc7aa345e478def7955c51b99848bfed13ab87dd4502a64f51a26d7f4502a',
         '747078c4bcc1f6c7cb78420e8959fa09c5420262c71d3a54bf4c9b68345a9e48',
         '8f438d37b9a2ec569d3b551082dfb94b4c7dbdfcbc211097b0bbc16acbcece3a',
+        'eded277bea0bb38eebfb2e76d372b6887b9a2dbfb0c166cfe505a10f61251ce2',
     )),
     'plugins/LibertyPatrol/Callouts/traffic_collision.lua': frozenset((
+        '2f54dadc28bd57f112a4d192f070c9e9b93f5c4f460382aeb51c9387f9941dac',
         '45cab5bb22cba4c6fa3dc0f205d362c8e39e93d9b79dc10eb8e9c380290131fb',
         '5e9c898593018e0092ed52fa819ae19cf06875fb466a45959ba6bf7d63fa8e59',
         'a867f7c4b016f59967afcd347460825ed9521101711767ba6065c5da53a4e909',
     )),
     'plugins/LibertyPatrol/Callouts/trespass_complaint.lua': frozenset((
+        '026f00591f1a85a3b07756518269b4211563a54a2f20ac93be9900c620e185ae',
         '10ea6e046a8f9d93047989c13e9225a4ddcf712b44162b1fe60889dd8ff6030e',
         '60322ae9ae08d1117007862bba613439754f02e15a8dae73dbbfa43348336672',
     )),
     'plugins/LibertyPatrol/Callouts/vehicle_fire.lua': frozenset((
         '3f426ef2bd3d0720c27ded25de9a87b58357d2f0c10371d6b03c1e862d019171',
         'bb6543707cd972a54fe24f943177c5c91391169992c72fd385f98272f1d9061c',
+        'fb6cbf48d221cc989e11dfe3109cdb568a74c0e588ddcf6a81fead9f40a912a3',
     )),
     'plugins/LibertyPatrol/Callouts/welfare_check.lua': frozenset((
+        '2cb2517446da8d1180352f572f39a245d3599e25b8e98b96e88b479b0f798ba7',
         'bdcedbc834c2f0d2033a719530662a76b5bc6ac8b567740e62c6d2f1b14299ce',
         'f883f7c5214afb211fb109e5c7309a5f2224f511edc05ac8d303fae11f280fc5',
     )),
