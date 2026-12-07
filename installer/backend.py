@@ -16,7 +16,7 @@ import sys
 import urllib.error
 import urllib.request
 import zipfile
-from deployment_transaction import install_files, retire_emergency_style, upgrade_stock_callout
+from deployment_transaction import install_files, retire_emergency_style, upgrade_stock_file
 from discovery import find_installations
 
 ROOT = Path(__file__).resolve().parent
@@ -154,54 +154,105 @@ def merge_loadlist(original,supplied):
  return original if result==original else result
 
 
-def parse_ini(data):
+def parse_ini(data,keys=str.lower):
  result=configparser.ConfigParser(interpolation=None,strict=False)
- result.optionxform=str.lower
+ result.optionxform=keys
  result.read_string(data.decode('utf-8-sig'))
  return result
 
 
-def merge_ini(original,supplied,baseline=b''):
+def ini_section_block(text,section):
+ start=re.search(r'(?m)^[ \t]*\['+re.escape(section)+r'\][^\r\n]*(?:\r?\n|$)',text,re.I)
+ if not start:return None
+ following=re.search(r'(?m)^[ \t]*\[',text[start.end():])
+ return start.end(),start.end()+following.start() if following else len(text)
+
+
+def ini_value(block,key):
+ return re.search(r'(?im)^([ \t]*)('+re.escape(key)+r')([ \t]*=[ \t]*)([^\r\n]*)(\r?\n|$)',block)
+
+
+def merge_ini(original,supplied,baseline=b'',reset=False):
+ """Add missing sections and settings. Values stay unless reset asks for the shipped ones.
+
+ A key matched in another letter case is respelled as shipped: older Setup versions wrote
+ lowercase keys, which the case-sensitive settings readers ignore."""
  nl=newline(original).decode()
  text=original.decode('utf-8-sig')
- desired=parse_ini(supplied)
+ desired=parse_ini(supplied,str) # added settings keep the shipped spelling
  base=parse_ini(baseline) if baseline else configparser.ConfigParser(interpolation=None)
  for section in desired.sections():
-  section_re=re.compile(r'(?m)^[ \t]*\['+re.escape(section)+r'\][^\r\n]*(?:\r?\n|$)',re.I)
-  start=section_re.search(text)
-  if not start:
+  bounds=ini_section_block(text,section)
+  if not bounds:
    text+=(nl if text and not text.endswith('\n') else '')+'['+section+']'+nl
    text+=''.join(key+'='+value+nl for key,value in desired.items(section))
    continue
-  following=re.search(r'(?m)^[ \t]*\[',text[start.end():])
-  end=start.end()+following.start() if following else len(text)
-  block=text[start.end():end]
+  start,end=bounds
+  block=text[start:end]
   for key,value in desired.items(section):
-   match=re.search(r'(?im)^([ \t]*'+re.escape(key)+r'[ \t]*=[ \t]*)([^\r\n]*)(\r?\n|$)',block)
+   match=ini_value(block,key)
    if match:
-    old=match[2].strip()
-    if base.has_option(section,key) and old==base.get(section,key) and old!=value:
-     block=block[:match.start(2)]+value+block[match.end(2):]
+    old=match[4].strip()
+    new=value if old!=value and (reset or base.has_option(section,key) and old==base.get(section,key)) else match[4]
+    exact=match[2]==key or re.search(r'(?m)^[ \t]*'+re.escape(key)+r'[ \t]*=',block) # respelling must not duplicate a correctly spelled line
+    block=block[:match.start()]+match[1]+(match[2] if exact else key)+match[3]+new+match[5]+block[match.end():]
    else:block+=(nl if block and not block.endswith('\n') else '')+key+'='+value+nl
-  text=text[:start.end()]+block+text[end:]
+  text=text[:start]+block+text[end:]
  return text.encode('utf-8')
 
 
+def ini_changes(original,supplied,values=True):
+ """Settings Setup would add and, with values, those of yours that differ from the shipped ones: (section, key, yours or None, shipped)."""
+ text=original.decode('utf-8-sig')
+ desired=parse_ini(supplied,str)
+ changes=[]
+ for section in desired.sections():
+  bounds=ini_section_block(text,section)
+  block=text[bounds[0]:bounds[1]] if bounds else ''
+  for key,value in desired.items(section):
+   match=ini_value(block,key)
+   yours=match[4].strip() if match else None
+   if yours is None or values and yours!=value:changes.append((section,key,yours,value))
+ return changes
+
+
+def resettable(name):
+ """Use the new default values leaves authored places alone; Setup-README promises to keep Sites."""
+ return not name.startswith((PREFIX+'Sites/',PREFIX+'Zones/'))
+
+
+def preview_text(changes,limit=60000):
+ """One tab-separated row per change for the Setup window; '+' is a new setting, '~' a differing value."""
+ clean=lambda value:re.sub(r'[\t\r\n]',' ',value)
+ lines=[];size=0
+ for index,(name,section,key,yours,value) in enumerate(changes):
+  line='\t'.join(('+' if yours is None else '~',clean(name.removeprefix(PREFIX)),clean(section),clean(key),clean(yours or ''),clean(value)))
+  length=len(line.encode('utf-8'))+1
+  if size+length>limit:
+   lines.append('!\t'+str(len(changes)-index));break
+  lines.append(line);size+=length
+ return '\n'.join(lines)
+
+
 def merge_weapons(original,supplied):
- text=original.decode('utf-8-sig'); wanted=supplied.decode('utf-8-sig');nl=newline(original).decode()
+ source=original.decode('utf-8-sig');text=source;wanted=supplied.decode('utf-8-sig');nl=newline(original).decode()
  for kind in ('EPISODIC_23','EPISODIC_24'):
   pattern=r'<weapon\s+type="'+kind+r'"\s*(?:/>|>.*?</weapon>)'
   desired=re.search(pattern,wanted,re.S)
   if not desired:raise ValueError('Equipment package has no '+kind)
-  for old in re.finditer(pattern,text,re.S):
+  entry=desired[0].replace('\r\n','\n').replace('\n',nl)
+  existing=list(re.finditer(pattern,text,re.S))
+  for old in existing:
    model=re.search(r'<assets\s+model="([^"]+)"',old[0])
    if model and not model[1].startswith('w_lp_'):
     raise ValueError(kind+' is already used by another weapon mod.')
-  text=re.sub(pattern,'',text,flags=re.S)
+  if len(existing)==1 and existing[0][0]==entry:continue
+  # Remove whole lines: a leftover line break per entry would grow the file on every install.
+  text=re.sub(r'[ \t]*'+pattern+r'[ \t]*(?:\r?\n)?','',text,flags=re.S)
   at=text.rfind('</weaponinfo>')
   if at<0:raise ValueError('WeaponInfo.xml has no closing weaponinfo element.')
-  text=text[:at]+desired[0].replace('\r\n','\n').replace('\n',nl)+nl+text[at:]
- return text.encode('utf-8')
+  text=text[:at]+entry+nl+text[at:]
+ return original if text==source else text.encode('utf-8')
 
 
 def merge_slots(original,supplied):
@@ -353,7 +404,8 @@ def lcp_artwork(game):
  return {LCP_ART+name:images[name] for name in missing}
 
 
-def plan(game,selected,packages,remote_payloads=None):
+def plan(game,selected,packages,remote_payloads=None,reset=False,changes=None):
+ """Files to write. A changes list collects the settings preview; it skips additional modules, which are not downloaded yet."""
  files={};baseline={}
  official=[c['id'] for c in packages['components'] if not c.get('additional')]
  allowed={'runtime',*official,*(c['id'] for c in packages['components'] if c.get('additional'))}
@@ -364,6 +416,7 @@ def plan(game,selected,packages,remote_payloads=None):
  for component in [{'id':'runtime',**packages['runtime']},*packages['components']]:
   if component['id'] not in selected:continue
   if component.get('additional'):
+   if changes is not None:continue
    if remote_payloads is None or component['id'] not in remote_payloads:
     raise ValueError('Additional module requires an authorized download.')
    source=read_archive_bytes(remote_payloads[component['id']],component['sha256'],component['file'])
@@ -400,8 +453,9 @@ def plan(game,selected,packages,remote_payloads=None):
   elif original is not None and name.startswith(PREFIX) and '/Modules/' not in name:
    if name.endswith('.ini'):
     if '/CEVLS/' in name and original!=data:continue
-    data=merge_ini(original,data,baseline.get(name,b''))
-   elif not upgrade_stock_callout(name,original):continue
+    if changes is not None and name!=PREFIX+'Modules.ini':changes+=[(name,*row) for row in ini_changes(original,data,resettable(name))]
+    data=merge_ini(original,data,baseline.get(name,b''),reset and resettable(name))
+   elif not upgrade_stock_file(name,original):continue
   if name==PREFIX+'Behaviour.ini':data=retire_emergency_style(data)
   if target.exists() and target.read_bytes()==data:continue
   result[name]=data
@@ -413,25 +467,34 @@ def plan(game,selected,packages,remote_payloads=None):
  return result
 
 
-def install(game,selected,token):
+def preview(game,selected):
+ changes=[]
+ plan(check_game(game),selected,manifest(),changes=changes)
+ return preview_text(changes)
+
+
+def install(game,selected,token,reset=False):
  packages=manifest()
  remote_payloads={c['id']:download_payload(c,token) for c in packages['components']
   if c.get('additional') and c['id'] in selected}
  game=check_game(game)
- files=plan(game,selected,packages,remote_payloads)
+ files=plan(game,selected,packages,remote_payloads,reset)
  if running_game():raise ValueError('GTA IV started during setup. Close it and retry.')
  backup=install_files(game,files)
  return 'Installed selected components. Backup: '+str(backup)
 
 
 def main():
+ # The reply carries the player's own INI text; a Windows pipe would otherwise use the ANSI code page.
+ sys.stdout.reconfigure(encoding='utf-8')
  try:
   request=json.loads(sys.stdin.buffer.read(16385))
   mode=request['mode']
   if mode=='discover':result='\n'.join(find_installations())
   elif mode=='validate':validate_key(request.get('token',''));result='Key validated for additional modules.'
   elif mode=='check':check_game(request['game']);result='Supported game folder and prerequisites found.'
-  elif mode=='install':result=install(request['game'],request['selected'],request.get('token',''))
+  elif mode=='preview':result=preview(request['game'],request['selected'])
+  elif mode=='install':result=install(request['game'],request['selected'],request.get('token',''),request.get('reset') is True)
   else:raise ValueError('Unknown setup operation.')
   print('\nLPSETUP OK\n'+result,flush=True)
  except Exception as error:

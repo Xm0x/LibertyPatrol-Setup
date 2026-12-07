@@ -14,6 +14,7 @@
 #include <bcrypt.h>
 #include <array>
 #include <cstdio>
+#include <cwchar>
 #include <filesystem>
 #include <memory>
 #include <stdexcept>
@@ -22,6 +23,7 @@
 #include <vector>
 #include "Model.h"
 #include "WorkerReply.h"
+#include "SettingsPreview.h"
 #include "Generated.h"
 namespace fs=std::filesystem;
 using namespace lp::setup;
@@ -31,10 +33,13 @@ HFONT font,titleFont;
 std::vector<HWND> pageControls;
 std::vector<HWND> checks;
 std::vector<std::wstring> installations;
-HWND gameEdit=nullptr,keyEdit=nullptr,fullCheck=nullptr;
+HWND gameEdit=nullptr,keyEdit=nullptr,fullCheck=nullptr,settingsList=nullptr;
 std::wstring game,token,status;
-enum Page { Folder,Modules,Review,Installing,Complete };
+enum Page { Folder,Modules,Settings,Review,Installing,Complete };
 Page page=Folder;
+SettingsPreview settings;
+bool resetSettings=false;
+bool hasSettings(){return !settings.rows.empty()||settings.omitted;}
 bool busy=false,rendering=false,validKey=false,discovered=false;
 int pageWidth=680,pageHeight=230;
 int dpi=96;
@@ -170,11 +175,11 @@ void start(const std::string& mode){
  if(page==Modules&&keyEdit)token=text(keyEdit);
  if(mode=="install"){page=Installing;render();}
  auto job=std::make_unique<Job>();job->mode=mode;
- job->input="{\"mode\":\""+mode+"\",\"game\":"+quote(game)+",\"token\":"+quote(token)+",\"selected\":[";
+ job->input="{\"mode\":\""+mode+"\",\"game\":"+quote(game)+",\"token\":"+quote(token)+",\"reset\":"+(resetSettings?"true":"false")+",\"selected\":[";
  bool first=true;for(const auto& id:selection.selected()){if(!first)job->input+=',';first=false;job->input+=quote(wide(id));}job->input+="]}";
  busy=true;EnableWindow(backButton,FALSE);EnableWindow(nextButton,FALSE);EnableWindow(cancelButton,FALSE);
  for(auto c:pageControls)EnableWindow(c,FALSE);
- setStatus(mode=="discover"?L"Finding game folders...":mode=="validate"?L"Checking key...":L"");
+ setStatus(mode=="discover"?L"Finding game folders...":mode=="validate"?L"Checking key...":mode=="preview"?L"Comparing settings...":L"");
  std::thread([request=job.release()]{std::unique_ptr<Job> owner(request);execute(*owner);PostMessageW(window,JobDone,0,reinterpret_cast<LPARAM>(owner.release()));}).detach();
 }
 void browse(){
@@ -183,19 +188,48 @@ void browse(){
  if(SHGetPathFromIDListW(result,path.data())){game=path.data();SetWindowTextW(gameEdit,game.c_str());}
  CoTaskMemFree(result);
 }
+void fillSettings(){
+ if(!settingsList)return;
+ ListView_DeleteAllItems(settingsList);
+ int index=0;
+ for(const auto& row:settings.rows){
+  std::wstring setting=L"["+row.section+L"] "+row.key;
+  std::wstring yours=row.added?L"(not set)":row.yours;
+  std::wstring after=row.added||resetSettings?row.shipped:row.yours;
+  LVITEMW item{};item.mask=LVIF_TEXT;item.iItem=index;item.pszText=const_cast<wchar_t*>(row.file.c_str());
+  ListView_InsertItem(settingsList,&item);
+  const std::wstring* cells[]={&setting,&yours,&row.shipped,&after};
+  for(int column=0;column<4;++column)ListView_SetItemText(settingsList,index,column+1,const_cast<wchar_t*>(cells[column]->c_str()));
+  ++index;
+ }
+}
 void render(){
  rendering=true;
  for(auto c:pageControls)DestroyWindow(c);
- pageControls.clear();checks.clear();gameEdit=keyEdit=fullCheck=nullptr;
- const wchar_t* headings[]={L"Select game folder",L"Select components",L"Ready to install",L"Installing Liberty Patrol",L"Installation complete"};
+ pageControls.clear();checks.clear();gameEdit=keyEdit=fullCheck=settingsList=nullptr;
+ const wchar_t* headings[]={L"Select game folder",L"Select components",L"Your settings",L"Ready to install",L"Installing Liberty Patrol",L"Installation complete"};
  SetWindowTextW(headingControl,headings[page]);
- const int heights[]={230,476,430,210,160};resizePage(680,heights[page]);
+ const int heights[]={230,476,500,430,210,160};resizePage(page==Settings?760:680,heights[page]);
  if(page==Folder){
   label(L"Game folder:",28,78,620,20);
   gameEdit=control(L"COMBOBOX",L"",CBS_DROPDOWN|CBS_AUTOHSCROLL|WS_VSCROLL|WS_TABSTOP,28,103,492,180,10);
   for(const auto& path:installations)SendMessageW(gameEdit,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(path.c_str()));
   SetWindowTextW(gameEdit,game.c_str());
   control(L"BUTTON",L"&Browse...",WS_TABSTOP,534,102,118,28,11);
+ }else if(page==Settings){
+  auto keep=control(L"BUTTON",L"&Keep my values and add new settings",BS_AUTORADIOBUTTON|WS_GROUP|WS_TABSTOP,28,70,700,22,70);
+  auto reset=control(L"BUTTON",L"&Use the new default values",BS_AUTORADIOBUTTON,28,94,700,22,71);
+  SendMessageW(resetSettings?reset:keep,BM_SETCHECK,BST_CHECKED,0);
+  size_t added=0;for(const auto& row:settings.rows)added+=row.added;
+  const size_t differ=settings.rows.size()-added;
+  std::wstring counts=std::to_wstring(added)+(added==1?L" new setting, ":L" new settings, ")+std::to_wstring(differ)+(differ==1?L" of your values differs from the new default":L" of your values differ from the new defaults");
+  if(settings.omitted)counts+=L", "+std::to_wstring(settings.omitted)+L" more not shown";
+  control(L"STATIC",counts+L".",WS_GROUP,28,126,704,20); // ends the radio group
+  settingsList=control(WC_LISTVIEWW,L"",LVS_REPORT|LVS_SINGLESEL|LVS_NOSORTHEADER|LVS_SHOWSELALWAYS|WS_BORDER|WS_TABSTOP,28,150,704,250,72);
+  ListView_SetExtendedListViewStyle(settingsList,LVS_EX_FULLROWSELECT|LVS_EX_GRIDLINES|LVS_EX_DOUBLEBUFFER|LVS_EX_LABELTIP);
+  const std::pair<const wchar_t*,int> columns[]={{L"File",118},{L"Setting",184},{L"Yours",122},{L"New default",122},{L"After update",122}};
+  for(int i=0;i<5;++i){LVCOLUMNW column{};column.mask=LVCF_TEXT|LVCF_WIDTH;column.cx=pixel(columns[i].second);column.pszText=const_cast<wchar_t*>(columns[i].first);ListView_InsertColumn(settingsList,i,&column);}
+  fillSettings();
  }else if(page==Modules){
   fullCheck=control(L"BUTTON",L"&Full Modules",BS_AUTOCHECKBOX|WS_TABSTOP,28,78,320,24,30);
   label(L"Additional Modules",370,80,280,22);
@@ -216,6 +250,10 @@ void render(){
   control(L"EDIT",game,ES_READONLY|ES_AUTOHSCROLL|WS_BORDER,28,101,624,26,62);
   std::wstring summary=L"Runtime\r\n";
   for(const auto& c:catalog)if(selection.has(c.id))summary+=wide(c.label)+L"\r\n";
+  if(hasSettings()){
+   bool added=std::any_of(settings.rows.begin(),settings.rows.end(),[](const auto& row){return row.added;});
+   summary+=resetSettings?L"\r\nSettings: new default values\r\n":added?L"\r\nSettings: your values kept, new settings added\r\n":L"\r\nSettings: your values kept\r\n";
+  }
   label(L"Components:",28,144,620,20);
   control(L"EDIT",summary,ES_MULTILINE|ES_READONLY|WS_VSCROLL|WS_BORDER,28,168,624,160,60);
  }else if(page==Installing){
@@ -225,7 +263,7 @@ void render(){
   label(L"Start GTA IV to play.",28,78,620,24);
   std::fill(token.begin(),token.end(),L'\0');token.clear();
  }
- EnableWindow(backButton,!busy&&(page==Modules||page==Review));
+ EnableWindow(backButton,!busy&&(page==Modules||page==Settings||page==Review));
  EnableWindow(cancelButton,!busy&&page!=Complete);
  SetWindowTextW(nextButton,page==Review?L"&Install":page==Complete?L"&Finish":L"&Next >");
  EnableWindow(nextButton,!busy&&page!=Installing&&(page!=Modules||selection.installAllowed()));
@@ -261,16 +299,19 @@ LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM wp,LPARAM lp){
   if(event!=BN_CLICKED)return 0;
   if(id==1){
    if(page==Modules){token=text(keyEdit);page=Folder;}
-   else if(page==Review)page=Modules;
+   else if(page==Settings)page=Modules;
+   else if(page==Review)page=hasSettings()?Settings:Modules;
    setStatus(L"");render();
   }else if(id==2){
    if(page==Folder)start("check");
-   else if(page==Modules){token=text(keyEdit);if(selection.installAllowed()){page=Review;setStatus(L"");render();}}
+   else if(page==Modules){token=text(keyEdit);if(selection.installAllowed())start("preview");}
+   else if(page==Settings){page=Review;setStatus(L"");render();}
    else if(page==Review)start("install");
    else if(page==Complete)DestroyWindow(hwnd);
   }else if(id==3)DestroyWindow(hwnd);
   else if(id==11)browse();
   else if(id==30){bool full=SendMessageW(fullCheck,BM_GETCHECK,0,0)==BST_CHECKED;for(const auto& c:catalog)if(!c.additional)selection.set(c.id,full);updateChecks();setStatus(L"");}
+  else if(id==70||id==71){resetSettings=id==71;fillSettings();}
   else if(id==52)ShellExecuteW(hwnd,L"open",keyUrl,nullptr,nullptr,SW_SHOWNORMAL);
   else if(id==53)start("validate");
   else if(id>=100&&id<100+int(catalog.size())){auto index=size_t(id-100);selection.set(catalog[index].id,SendMessageW(checks[index],BM_GETCHECK,0,0)==BST_CHECKED);updateChecks();setStatus(L"");}
@@ -288,6 +329,10 @@ LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM wp,LPARAM lp){
    setStatus(!job->ok?L"Browse to your GTA IV folder.":installations.size()>1&&game.empty()?L"Choose a game folder.":L"");
   }else if(job->mode=="validate"){
    validKey=job->ok;selection.authorize(validKey);setStatus(job->ok?L"":job->result);
+  }else if(job->mode=="preview"&&job->ok){
+   settings=settingsPreview(job->result);if(!hasSettings())resetSettings=false;
+   page=hasSettings()?Settings:Review;
+   setStatus(L"");
   }else if(job->ok){
    page=job->mode=="check"?Modules:Complete;
    setStatus(L"");
@@ -319,7 +364,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR,int show){
  SetErrorMode(SEM_FAILCRITICALERRORS|SEM_NOGPFAULTERRORBOX);
  SetProcessDPIAware();CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
  auto dc=GetDC(nullptr);dpi=GetDeviceCaps(dc,LOGPIXELSX);ReleaseDC(nullptr,dc);
- INITCOMMONCONTROLSEX common{sizeof(common),ICC_PROGRESS_CLASS};InitCommonControlsEx(&common);
+ INITCOMMONCONTROLSEX common{sizeof(common),ICC_PROGRESS_CLASS|ICC_LISTVIEW_CLASSES};InitCommonControlsEx(&common);
  std::array<wchar_t,32768> path{};GetModuleFileNameW(nullptr,path.data(),DWORD(path.size()));base=fs::path(path.data()).parent_path();
  NONCLIENTMETRICSW metrics{};metrics.cbSize=sizeof(metrics);SystemParametersInfoW(SPI_GETNONCLIENTMETRICS,sizeof(metrics),&metrics,0);
  font=CreateFontIndirectW(&metrics.lfMessageFont);

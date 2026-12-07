@@ -39,7 +39,7 @@ LABELS={
  'lp.callouts':'Callouts and authored sites',
 }
 ORDER=('lp.patrol','lp.records','lp.encounters','lp.driving','lp.dispatch','lp.services','lp.callouts','lp.cevls','lp.progression','lp.mdt','lp.radar')
-CORE_VERSION='0.6.2'
+CORE_VERSION='0.6.3'
 RUNTIME_VERSION='0.6'
 RELEASE=ROOT/'build/releases'/CORE_VERSION
 LCP_ARCHIVE='LibertyPatrol-LibertyCityPlates-0.1.2.zip'

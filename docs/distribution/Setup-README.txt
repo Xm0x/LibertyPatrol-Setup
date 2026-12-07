@@ -1,5 +1,5 @@
 LIBERTY PATROL SETUP
-Core 0.6.2 | Runtime 0.6 | Official feature modules 0.1
+Core 0.6.3 | Runtime 0.6 | Official feature modules 0.1
 
 Use setup to install Liberty Patrol or change which Core features are enabled.
 It includes the Core files. The Fleet vehicle pack is a separate manual download.
@@ -31,6 +31,13 @@ works for 12 hours.
 Paste it into setup and select Validate. If validation or downloading fails,
 untick the additional module to install the bundled Core files without it.
 
+When you update and the new version adds settings, or some of your values
+differ from the new defaults, Next shows Your settings. It lists each of them
+with your value, the new default and the value after the update side by side.
+Keep my values and add new settings is selected. Use the new default values
+replaces your values with the new defaults, except in Sites and Zones, and
+keeps settings you added yourself. Your old files go to the backup either way.
+
 Review your choices, select Install, then Finish. Start GTA, load free roam,
 stand on foot outside a mission and press F9. F3 opens the handbook; Shift+F3
 opens Module Manager. See CUSTOMISATION.txt for controls and common settings.
@@ -46,10 +53,19 @@ or install Wine. The Windows wizard opens through your chosen runner.
 
 Update or change features
 Setup replaces the main ASI and selected module binaries. It preserves
-settings, edited Lua scripts, Sites and saved Data. It updates unedited
-0.6 copies of the stock Shots fired and Robbery scripts after backing them
-up. Missing settings receive defaults. Fresh HUD settings use illustrated
-plates; an existing explicit PlatePhotographs=1 is preserved.
+edited Lua scripts, Sites and saved Data, and keeps your settings unless you
+choose Use the new default values. Stock callout scripts you have not edited
+are updated after a backup, whichever earlier version they came from. Missing
+settings receive defaults. Fresh HUD settings use illustrated plates; an
+existing explicit PlatePhotographs=1 is kept unless you choose the new
+default values.
+
+Setup edits update/common/data/gta.dat and WeaponInfo.xml only when a Liberty
+Patrol entry there is missing or differs, and by default adds to your INI
+files only the settings they lack, so an update can leave these files
+unchanged. To see what
+an install changed, open the newest folder in plugins/LibertyPatrol/Backups/:
+deployment.json lists every file it added or replaced.
 
 Unticking an official Core feature disables it without deleting its files.
 Selecting it again enables it on the next install. Unticking an already

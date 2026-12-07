@@ -25,6 +25,21 @@ class InstallerBackend(unittest.TestCase):
   self.assertLess(merged.index(b'libertypatrol-equipment'),merged.index(b'libertypatrol-fleet'))
   self.assertLess(merged.index(b'libertypatrol-fleet'),merged.index(b'IPL platform'))
   self.assertEqual(backend.merge_loadlist(merged,supplied),merged)
+ def test_weapon_entries_merge_once_and_replace_whole_lines(self):
+  def entry(kind,clip):return b'<weapon type="EPISODIC_%d">\n\t<data clipsize="%d"/>\n\t<assets model="w_lp_taser"/>\n</weapon>\n'%(kind,clip)
+  def supplied(clip):return b'<weaponinfo>\n'+entry(23,clip)+entry(24,clip)+b'</weaponinfo>\n'
+  original=b'\xef\xbb\xbf<weaponinfo>\r\n\t<weapon type="PISTOL"><assets model="w_glock"/></weapon>\r\n\t\r\n</weaponinfo>\r\n'
+  merged=backend.merge_weapons(original,supplied(1))
+  self.assertIn(b'<weapon type="PISTOL"><assets model="w_glock"/></weapon>\r\n',merged)
+  self.assertEqual(merged.count(b'EPISODIC_23'),1)
+  # A repeated install must leave the file byte-for-byte alone, not add a line each time.
+  self.assertEqual(backend.merge_weapons(merged,supplied(1)),merged)
+  updated=backend.merge_weapons(merged,supplied(2))
+  self.assertNotIn(b'clipsize="1"',updated)
+  self.assertEqual(updated.count(b'clipsize="2"'),2)
+  self.assertEqual(updated.count(b'\r\n'),merged.count(b'\r\n'))
+  with self.assertRaises(ValueError):
+   backend.merge_weapons(b'<weaponinfo>\n<weapon type="EPISODIC_23"><assets model="w_other"/></weapon>\n</weaponinfo>\n',supplied(1))
  def test_destination_confines_case_and_reparse_paths(self):
   with tempfile.TemporaryDirectory() as temporary:
    root=Path(temporary)/'Game';root.mkdir()
@@ -50,6 +65,34 @@ class InstallerBackend(unittest.TestCase):
   self.assertEqual(backend.retire_emergency_style(custom),expected)
   self.assertEqual(backend.retire_emergency_style(expected),expected)
   self.assertEqual(backend.retire_emergency_style(b'\xef\xbb\xbf[PoliceDriving]\r\nAmbulanceStyle=1\r\n'+suffix),b'\xef\xbb\xbf'+suffix)
+ def test_settings_keep_or_reset_and_preview_rows(self):
+  original=b'[Radio]\r\nAmbientChatter=0 ; quiet\r\nCustom=7\r\n[Old]\r\nKeep=1\r\n'
+  supplied=b'[Radio]\nAmbientChatter=1\nVolume=80\n[New]\nFlag=yes\n'
+  kept=backend.merge_ini(original,supplied)
+  self.assertIn(b'AmbientChatter=0 ; quiet\r\n',kept)
+  self.assertIn(b'Volume=80\r\n',kept)
+  self.assertIn(b'[New]\r\nFlag=yes\r\n',kept)
+  reset=backend.merge_ini(original,supplied,reset=True)
+  self.assertIn(b'[Radio]\r\nAmbientChatter=1\r\nCustom=7\r\nVolume=80\r\n',reset)
+  self.assertIn(b'[Old]\r\nKeep=1\r\n',reset)
+  self.assertEqual(backend.merge_ini(reset,supplied,reset=True),reset)
+  changes=backend.ini_changes(original,supplied)
+  self.assertEqual(changes,[('Radio','AmbientChatter','0 ; quiet','1'),('Radio','Volume',None,'80'),('New','Flag',None,'yes')])
+  self.assertEqual(backend.ini_changes(reset,supplied),[])
+  rows=[(backend.PREFIX+'Radio.ini',*row) for row in changes]
+  self.assertEqual(backend.preview_text(rows).split('\n'),['~\tRadio.ini\tRadio\tAmbientChatter\t0 ; quiet\t1','+\tRadio.ini\tRadio\tVolume\t\t80','+\tRadio.ini\tNew\tFlag\t\tyes'])
+  self.assertEqual(backend.preview_text(rows,limit=60).split('\n')[-1],'!\t2')
+ def test_lowercase_keys_respelled_and_sites_never_reset(self):
+  supplied=b'[Radio]\nAmbientChatter=1\nVolume=80\n'
+  merged=backend.merge_ini(b'[Radio]\nambientchatter=0\n',supplied)
+  self.assertEqual(merged,b'[Radio]\nAmbientChatter=0\nVolume=80\n')
+  # A correctly spelled line already present must not be duplicated by respelling the old one.
+  both=b'[Radio]\nvolume=5\nVolume=7\nAmbientChatter=1\n'
+  self.assertEqual(backend.merge_ini(both,supplied),both)
+  self.assertTrue(backend.resettable(backend.PREFIX+'Behaviour.ini'))
+  self.assertFalse(backend.resettable(backend.PREFIX+'Sites/LibertyCity.ini'))
+  self.assertFalse(backend.resettable(backend.PREFIX+'Zones/city.ini'))
+  self.assertEqual(backend.ini_changes(b'[Radio]\nAmbientChatter=0\n',supplied,values=False),[('Radio','Volume',None,'80')])
  def test_backup_directory_cannot_redirect_originals(self):
   with tempfile.TemporaryDirectory() as temporary:
    root=Path(temporary)/'Game';original=root/'plugins/LibertyPatrol.asi'
