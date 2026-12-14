@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../Program.props" />
+  <PropertyGroup>
+    <AssemblyName>LibertyPatrol-Setup</AssemblyName>
+    <RootNamespace>LibertyPatrol.Setup</RootNamespace>
+    <AssemblyTitle>Liberty Patrol Setup</AssemblyTitle>
+  </PropertyGroup>
+</Project>

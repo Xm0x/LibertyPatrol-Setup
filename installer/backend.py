@@ -16,7 +16,7 @@ import sys
 import urllib.error
 import urllib.request
 import zipfile
-from deployment_transaction import install_files, retire_emergency_style, upgrade_stock_file
+from deployment_transaction import game_lock, install_files, overlay_migration, overlay_name, remove_empty_legacy_overlay, retire_emergency_style, upgrade_stock_file
 from discovery import find_installations
 
 ROOT = Path(__file__).resolve().parent
@@ -126,7 +126,7 @@ def merge_rows(original,supplied):
   else:added.append(line+nl)
  if not added:return original
  # Vehicle rows go at the end of the cars section, not into colour or texture sections.
- section=re.search(rb'(?im)^[ \t]*(?:cars|car)[ \t]*\r?$',original)
+ section=re.search(rb'(?im)^[ \t]*(?:cars|car|car3)[ \t]*\r?$',original)
  ends=list(re.finditer(rb'(?im)^[ \t]*end[ \t]*\r?$',original))
  at=next((m.start() for m in ends if not section or m.start()>section.end()),len(original))
  prefix=original[:at]
@@ -298,7 +298,8 @@ def read_archive(path,expected):
 
 
 def read_archive_bytes(data,expected,name):
- if sha(data)!=expected:raise ValueError('Installer payload is damaged: '+name)
+ """Game files of a release ZIP checked against its INVENTORY.json, and against expected when given."""
+ if expected is not None and sha(data)!=expected:raise ValueError('Installer payload is damaged: '+name)
  with zipfile.ZipFile(io.BytesIO(data)) as archive:
   names=archive.namelist()
   if len(names)>5000 or len(set(n.casefold() for n in names))!=len(names):
@@ -314,7 +315,7 @@ def read_archive_bytes(data,expected,name):
    if info.file_size>256*1024*1024 or stat.S_ISLNK(info.external_attr>>16):raise ValueError('Unsafe archive member.')
    data=archive.read(name)
    if len(data)!=row['bytes'] or sha(data)!=row['sha256']:raise ValueError('Package member integrity check failed: '+name)
-   if name.startswith(('plugins/','update/')):result[name]=data
+   if name.startswith(('plugins/','update/')):result[overlay_name(name)]=data
   return result
 
 
@@ -404,9 +405,52 @@ def lcp_artwork(game):
  return {LCP_ART+name:images[name] for name in missing}
 
 
-def plan(game,selected,packages,remote_payloads=None,reset=False,changes=None):
+def shown(value):
+ """Text for the Setup window: bytes that are not UTF-8 become '?'."""
+ return value.encode('utf-8','replace').decode('utf-8')
+
+
+def place(game,files,pending,notes,baseline={},reset=False,changes=None,rule=None):
+ """files merged into what the game has, leaving out those already in place.
+ rule(name,data,original,old) returns (handled,data) for the files a caller merges itself;
+ data None leaves the installed file."""
+ result={}
+ for name,data in files.items():
+  target=destination(game,name)
+  original=pending[name] if name in pending else target.read_bytes() if target.exists() else None
+  engine_source=game/name.removeprefix('update/')
+  old=original if original is not None else engine_source.read_bytes() if engine_source.is_file() else None
+  handled,data=rule(name,data,original,old) if rule else (False,data)
+  if handled:
+   if data is None:continue
+  elif name.endswith('/gta.dat'):
+   if old is None:raise ValueError('Game gta.dat is missing.')
+   data=merge_loadlist(old,data)
+  elif name.endswith('/WeaponInfo.xml'):
+   if old is None:raise ValueError('Game WeaponInfo.xml is missing.')
+   data=merge_weapons(old,data)
+  elif name.endswith(('/vehicles.ide','/handling.dat','/carcols.dat')):
+   if old is None:raise ValueError('Required game data is missing: '+name)
+   data=merge_rows(old,data)
+  elif name.endswith('/waveslots.xml'):
+   if old is None:raise ValueError('Game waveslots.xml is missing.')
+   data=merge_slots(old,data)
+  elif original is not None and name.startswith(PREFIX) and '/Modules/' not in name:
+   if name.endswith('.ini'):
+    if '/CEVLS/' in name and original!=data:continue
+    if changes is not None and name!=PREFIX+'Modules.ini':changes+=[(name,*row) for row in ini_changes(original,data,resettable(name))]
+    data=merge_ini(original,data,baseline.get(name,b''),reset and resettable(name))
+   elif not upgrade_stock_file(name,original):continue
+  if name==PREFIX+'Behaviour.ini':data=retire_emergency_style(data)
+  if name not in pending and target.exists() and target.read_bytes()==data:continue
+  if original is None and old is not None and data==old:continue # an unchanged copy of the game's own file
+  result[name]=data
+ return result
+
+
+def plan(game,selected,packages,remote_payloads=None,reset=False,changes=None,notes=None):
  """Files to write. A changes list collects the settings preview; it skips additional modules, which are not downloaded yet."""
- files={};baseline={}
+ files={};baseline={};notes=[] if notes is None else notes
  official=[c['id'] for c in packages['components'] if not c.get('additional')]
  allowed={'runtime',*official,*(c['id'] for c in packages['components'] if c.get('additional'))}
  if not set(selected)<=allowed:raise ValueError('Unknown selected component.')
@@ -429,36 +473,15 @@ def plan(game,selected,packages,remote_payloads=None,reset=False,changes=None):
    if not images or any(sha(p.read_bytes())!=LCP_ASI_SHA for p in images):
     raise ValueError('Install LibertyCityPlates 1.2.6.4b separately before selecting its compatibility addon.')
    files.update(lcp_artwork(game))
+ # Before the per-file rules: a Fleet IMG still in update/LibertyPatrol is the installed one.
+ migration,foreign=overlay_migration(game)
+ pending={name:data for name,data in migration.items() if data is not None}
  defaults=ROOT/'defaults/LibertyPatrol.ini'
  if sha(defaults.read_bytes())!=packages['defaultsSha256']:raise ValueError('Installer defaults are damaged.')
  files[PREFIX+'LibertyPatrol.ini']=defaults.read_bytes()
- result={}
- for name,data in files.items():
-  target=destination(game,name)
-  original=target.read_bytes() if target.exists() else None
-  engine_source=game/name.removeprefix('update/')
-  old=original if original is not None else engine_source.read_bytes() if engine_source.is_file() else None
-  if name.endswith('/gta.dat'):
-   if old is None:raise ValueError('Game gta.dat is missing.')
-   data=merge_loadlist(old,data)
-  elif name.endswith('/WeaponInfo.xml'):
-   if old is None:raise ValueError('Game WeaponInfo.xml is missing.')
-   data=merge_weapons(old,data)
-  elif name.endswith(('/vehicles.ide','/handling.dat','/carcols.dat')):
-   if old is None:raise ValueError('Required game data is missing: '+name)
-   data=merge_rows(old,data)
-  elif name.endswith('/waveslots.xml'):
-   if old is None:raise ValueError('Game waveslots.xml is missing.')
-   data=merge_slots(old,data)
-  elif original is not None and name.startswith(PREFIX) and '/Modules/' not in name:
-   if name.endswith('.ini'):
-    if '/CEVLS/' in name and original!=data:continue
-    if changes is not None and name!=PREFIX+'Modules.ini':changes+=[(name,*row) for row in ini_changes(original,data,resettable(name))]
-    data=merge_ini(original,data,baseline.get(name,b''),reset and resettable(name))
-   elif not upgrade_stock_file(name,original):continue
-  if name==PREFIX+'Behaviour.ini':data=retire_emergency_style(data)
-  if target.exists() and target.read_bytes()==data:continue
-  result[name]=data
+ result=place(game,files,pending,notes,baseline=baseline,reset=reset,changes=changes)
+ for name,data in migration.items():result.setdefault(name,data)
+ if foreign:notes.append('Left other mods\' files in update/LibertyPatrol: '+', '.join(n.rsplit('/',1)[1] for n in foreign)+'.')
  settings=game/PREFIX/'Modules.ini'
  result[PREFIX+'Modules.ini']=module_settings(settings.read_bytes() if settings.exists() else b'',selected,official)
  # Check every destination before backing up or writing anything.
@@ -478,17 +501,20 @@ def install(game,selected,token,reset=False):
  remote_payloads={c['id']:download_payload(c,token) for c in packages['components']
   if c.get('additional') and c['id'] in selected}
  game=check_game(game)
- files=plan(game,selected,packages,remote_payloads,reset)
- if running_game():raise ValueError('GTA IV started during setup. Close it and retry.')
- backup=install_files(game,files)
- return 'Installed selected components. Backup: '+str(backup)
+ notes=[]
+ with game_lock(game):
+  files=plan(game,selected,packages,remote_payloads,reset,notes=notes)
+  if running_game():raise ValueError('GTA IV started during setup. Close it and retry.')
+  backup=install_files(game,files,'setup')
+  remove_empty_legacy_overlay(game)
+ return ' '.join(['Installed selected components.',*notes,'Backup: '+str(backup)])
 
 
 def main():
  # The reply carries the player's own INI text; a Windows pipe would otherwise use the ANSI code page.
  sys.stdout.reconfigure(encoding='utf-8')
  try:
-  request=json.loads(sys.stdin.buffer.read(16385))
+  request=json.loads(sys.stdin.buffer.read(262145))
   mode=request['mode']
   if mode=='discover':result='\n'.join(find_installations())
   elif mode=='validate':validate_key(request.get('token',''));result='Key validated for additional modules.'
@@ -496,11 +522,11 @@ def main():
   elif mode=='preview':result=preview(request['game'],request['selected'])
   elif mode=='install':result=install(request['game'],request['selected'],request.get('token',''),request.get('reset') is True)
   else:raise ValueError('Unknown setup operation.')
-  print('\nLPSETUP OK\n'+result,flush=True)
+  print('\nLPSETUP OK\n'+shown(result),flush=True)
  except Exception as error:
   # Show only messages written by this file; other exceptions could include request details.
   message=str(error) if isinstance(error,(ValueError,FileNotFoundError,PermissionError)) else 'Setup operation failed. Check permissions, free disk space and installer files.'
-  print('\nLPSETUP ERROR\n'+message,flush=True)
+  print('\nLPSETUP ERROR\n'+shown(message),flush=True)
   return 1
  return 0
 

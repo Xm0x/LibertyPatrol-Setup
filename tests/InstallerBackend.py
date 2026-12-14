@@ -1,8 +1,10 @@
 """Tests for backend.py: merging game data files, module settings, path checks and backups."""
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'installer'))
 sys.path.insert(0,str(ROOT/'tools'))
@@ -104,5 +106,27 @@ class InstallerBackend(unittest.TestCase):
     backend.install_files(root,{'plugins/LibertyPatrol.asi':b'new'})
    self.assertEqual(original.read_bytes(),b'old')
    self.assertEqual(list(outside.iterdir()),[])
+
+ def test_install_refused_while_another_program_holds_the_game_folder(self):
+  with tempfile.TemporaryDirectory() as temporary:
+   root=Path(temporary)
+   holder=subprocess.Popen([sys.executable,'-c','import sys,time;sys.path.insert(0,sys.argv[1]);from deployment_transaction import game_lock\n'
+    'with game_lock(sys.argv[2]):\n print("held",flush=True);time.sleep(60)',str(ROOT/'tools'),str(root)],stdout=subprocess.PIPE,text=True)
+   try:
+    self.assertEqual(holder.stdout.readline().strip(),'held')
+    planned=[]
+    with patch.object(backend,'manifest',lambda:{'components':[]}),patch.object(backend,'check_game',lambda game:root),\
+         patch.object(backend,'plan',lambda *a,**k:planned.append(a) or {'plugins/LibertyPatrol.asi':b'new'}):
+     with self.assertRaisesRegex(ValueError,'Another Liberty Patrol program is changing this game folder'):
+      backend.install(root,[],'')
+     self.assertEqual(planned,[])
+     self.assertEqual([p.relative_to(root).as_posix() for p in root.rglob('*') if p.is_file()],['plugins/LibertyPatrol/Backups/.lock'])
+     # The lock goes with its holder, even when the holder is killed.
+     holder.kill();holder.wait()
+     backend.install(root,[],'')
+    self.assertEqual(len(planned),1)
+    self.assertEqual((root/'plugins/LibertyPatrol.asi').read_bytes(),b'new')
+   finally:
+    holder.kill();holder.wait();holder.stdout.close()
 
 if __name__=='__main__':unittest.main()

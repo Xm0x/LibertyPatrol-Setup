@@ -14,6 +14,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.x'
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: installer/wpf/global.json
       - run: python -m pip install "cython>=3.2,<3.3" pillow
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y mingw-w64
@@ -27,3 +30,8 @@ jobs:
         shell: pwsh
         run: '"${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin" >> $env:GITHUB_PATH'
       - run: python -m unittest tests/InstallerBackend.py tests/InstallerDiscovery.py tests/SetupBuild.py tests/SetupWorkers.py tests/InstallerLcpArtwork.py
+        shell: bash
+        env:
+          LP_DOTNET: dotnet
+      - name: Setup window logic
+        run: dotnet run --project installer/wpf/Tests --artifacts-path ${{ runner.temp }}/wpf-tests

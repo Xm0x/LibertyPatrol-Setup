@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Window-independent logic of both programs, so its tests run on any OS. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>LibertyPatrol.Setup.Core</AssemblyName>
+    <RootNamespace>LibertyPatrol.Setup</RootNamespace>
+  </PropertyGroup>
+</Project>

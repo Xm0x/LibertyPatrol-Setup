@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The dark theme, dialogs and window behaviour shared by the program windows. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <AssemblyName>LibertyPatrol.Setup.Ui</AssemblyName>
+    <RootNamespace>LibertyPatrol.Setup.Ui</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Core/Core.csproj" />
+    <Resource Include="Fonts/Barlow-Regular.ttf" />
+    <Resource Include="Fonts/Barlow-SemiBold.ttf" />
+  </ItemGroup>
+</Project>

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the native setup wizard and one ZIP for Windows and Linux through Wine."""
+"""Build Setup (C# WPF) and its ZIP for Windows and Linux through Wine."""
 import argparse
 from datetime import datetime, timezone
 import hashlib
@@ -27,9 +27,25 @@ PILLOW_WHEEL='pillow-13.0.0-cp314-cp314-win_amd64.whl'
 PILLOW_URL='https://files.pythonhosted.org/packages/50/e2/7ad17747517e4c813dca78257d6bb593466f8231baf1384bc98d92745edb/'+PILLOW_WHEEL
 # PyPI JSON: https://pypi.org/pypi/Pillow/13.0.0/json
 PILLOW_SHA='f7cbb7a64e7ec664775195e4f81923bc8a93d9451b963f844e59118f63147a7a'
+# The window is a framework-dependent single file that starts on Microsoft's
+# Windows Desktop runtime in runtime/dotnet (AppHostRelativeDotNet).
+# installer/wpf/global.json pins the SDK, which fixes the reference and apphost pack versions.
+WPF=ROOT/'installer/wpf'
+DOTNET_SDK=json.loads((WPF/'global.json').read_text())['sdk']['version']
+DOTNET_RUNTIME='10.0.16'
+# The .NET runtime (host, base libraries, licence) and the Windows Desktop runtime (WPF), SHA-512 from
+# https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json
+DOTNET_ARCHIVES=(
+ (f'https://builds.dotnet.microsoft.com/dotnet/Runtime/{DOTNET_RUNTIME}/dotnet-runtime-{DOTNET_RUNTIME}-win-x64.zip',
+  '49d59abed15d08c1369a9b8b4441dc472ef95a915d38c0c1090d0b2d6b5fa9e430cf4e6a410629afeab54dac4b3b0d102ebcdc07ae3930f5954dcf8fe0c30858'),
+ (f'https://builds.dotnet.microsoft.com/dotnet/WindowsDesktop/{DOTNET_RUNTIME}/windowsdesktop-runtime-{DOTNET_RUNTIME}-win-x64.zip',
+  '081637c3a6da892d79d44b7590bbfb5d773788999b91b56dc3a944bc292f5c52a158861b3d71f685037702604aec89e48b2d938407d44b582eb80513de361a76'))
+DOTNET_FOLDER='runtime/dotnet'
 WORKERS=(('backend','installer/backend.py'),('discovery','installer/discovery.py'),
          ('deployment_transaction','tools/deployment_transaction.py'),
          ('prepare_lcp_artwork','tools/prepare_lcp_artwork.py'))
+SETUP='LibertyPatrol-Setup.exe'
+LAUNCHER='install-linux.sh'
 LABELS={
  'lp.cevls':'CEVLS: lights and sirens','lp.patrol':'Patrol and vehicle configuration',
  'lp.records':'Records: identities and reports','lp.encounters':'Encounters: stops and custody',
@@ -39,7 +55,7 @@ LABELS={
  'lp.callouts':'Callouts and authored sites',
 }
 ORDER=('lp.patrol','lp.records','lp.encounters','lp.driving','lp.dispatch','lp.services','lp.callouts','lp.cevls','lp.progression','lp.mdt','lp.radar')
-CORE_VERSION='0.6.3'
+CORE_VERSION='0.6.4'
 RUNTIME_VERSION='0.6'
 RELEASE=ROOT/'build/releases'/CORE_VERSION
 LCP_ARCHIVE='LibertyPatrol-LibertyCityPlates-0.1.2.zip'
@@ -50,11 +66,13 @@ def digest(path):
  with path.open('rb') as source:return hashlib.file_digest(source,'sha256').hexdigest()
 
 
-def download(url,path,expected=None):
+def download(url,path,expected=None,algorithm='sha256'):
  if not path.exists():
   request=urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0'})
   with urllib.request.urlopen(request,timeout=30) as response,path.open('xb') as target:shutil.copyfileobj(response,target)
- if expected and digest(path)!=expected:raise ValueError('Cached download hash mismatch: '+path.name)
+ if expected:
+  with path.open('rb') as source:actual=hashlib.file_digest(source,algorithm).hexdigest()
+  if actual!=expected:raise ValueError('Cached download hash mismatch: '+path.name)
  return path
 
 
@@ -67,6 +85,46 @@ def tool(name):
    raise ValueError(name+' on PATH is not the 64-bit MinGW-w64 compiler. Put its bin folder first on PATH.')
   return name
  raise ValueError('MinGW-w64 '+name+' not found. Install MinGW-w64 and put its bin folder on PATH.')
+
+
+def dotnet_command(path):
+ """The pinned Microsoft .NET SDK. Fedora's packaged SDK lacks the Windows Desktop SDK that WPF needs."""
+ path=Path(path).expanduser()
+ if not path.is_file():
+  raise ValueError(f'.NET SDK {DOTNET_SDK} not found at {path}. Install it with dotnet-install.sh --version {DOTNET_SDK} '
+   '--install-dir ~/.cache/lp-dotnet (dotnet-install.ps1 -Version on Windows) or pass --dotnet.')
+ version=subprocess.run([str(path),'--version'],cwd=WPF,capture_output=True,text=True,env=dotnet_environment()).stdout.strip()
+ if version!=DOTNET_SDK:raise ValueError(f'{path} is .NET SDK {version or "unknown"}; installer/wpf/global.json pins {DOTNET_SDK}.')
+ return str(path)
+
+
+def dotnet_environment():
+ return {**os.environ,'DOTNET_CLI_TELEMETRY_OPTOUT':'1','DOTNET_NOLOGO':'1','DOTNET_SKIP_FIRST_TIME_EXPERIENCE':'1',
+  'DOTNET_GENERATE_ASPNET_CERTIFICATE':'false','MSBUILDDISABLENODEREUSE':'1'}
+
+
+def stage_dotnet(stage,cache):
+ """Microsoft's hash-pinned .NET and Windows Desktop runtimes with their licence and notices."""
+ target=stage/DOTNET_FOLDER
+ for url,expected in DOTNET_ARCHIVES:
+  archive=download(url,cache/url.rsplit('/',1)[1],expected,'sha512')
+  with zipfile.ZipFile(archive) as runtime:
+   for info in runtime.infolist():
+    path=Path(info.filename)
+    if path.is_absolute() or '..' in path.parts or '\\' in info.filename or ':' in info.filename:raise ValueError('Unsafe .NET runtime archive member.')
+    if info.is_dir():continue
+    # dotnet.exe only runs `dotnet app.dll`; the apphosts load hostfxr directly.
+    if info.filename=='dotnet.exe':continue
+    (target/path).parent.mkdir(parents=True,exist_ok=True)
+    with runtime.open(info) as source,(target/path).open('xb') as output:shutil.copyfileobj(source,output)
+ for name in ('host/fxr/'+DOTNET_RUNTIME+'/hostfxr.dll','shared/Microsoft.NETCore.App/'+DOTNET_RUNTIME,'shared/Microsoft.WindowsDesktop.App/'+DOTNET_RUNTIME,'LICENSE.txt','ThirdPartyNotices.txt'):
+  if not (target/name).exists():raise ValueError('The .NET runtime archive lacks '+name+'.')
+
+
+def publish(dotnet,project,generated,output,artifacts,properties=()):
+ """One framework-dependent single-file program; bin and obj stay outside the source tree."""
+ subprocess.run([dotnet,'publish',str(WPF/project),'-c','Release','--artifacts-path',str(artifacts),
+  '-p:LpGenerated='+str(generated),*('-p:'+p for p in properties),'-o',str(output),'-nologo','-v','quiet'],cwd=WPF,check=True,env=dotnet_environment())
 
 
 def cython_command(path):
@@ -107,7 +165,7 @@ def vendor_pillow(stage,cache):
    with archive.open(info) as source,target.open('xb') as output:shutil.copyfileobj(source,output)
 
 
-def compile_workers(stage,cache,cython):
+def compile_workers(stage,cache,cython,workers=WORKERS):
  cython=cython_command(cython);gcc=tool('gcc')
  development=download(PYTHON_DEVEL_URL,cache/'python-3.14.0-development.nupkg',PYTHON_DEVEL_SHA)
  with tempfile.TemporaryDirectory(prefix='lp-worker-compile-') as temporary:
@@ -119,7 +177,7 @@ def compile_workers(stage,cache,cython):
     if relative.is_absolute() or '..' in relative.parts:raise ValueError('Unsafe Python development archive.')
     target=folder/relative;target.parent.mkdir(parents=True,exist_ok=True)
     if not name.endswith('/'):target.write_bytes(archive.read(name))
-  for name,relative in WORKERS:
+  for name,relative in workers:
    source=ROOT/relative
    shutil.copy2(source,folder/(name+'.py'))
    subprocess.run([*cython,'-3','--no-docstrings','-X','emit_code_comments=False',name+'.py','-o',name+'.c'],cwd=folder,check=True)
@@ -128,18 +186,112 @@ def compile_workers(stage,cache,cython):
     '-o',str(stage/(name+'.pyd'))],check=True)
 
 
-def build(args):
- source=args.source.resolve();output=args.output.resolve();cache=args.cache.resolve()
- release=RELEASE.resolve()
- if output!=release and release not in output.parents:raise ValueError(f'Keep installers under {RELEASE.relative_to(ROOT)}.')
+def core_archives():
+ """(id, file, required ids) of the Runtime and the official modules, in Setup's order."""
+ return [('runtime',f'LibertyPatrol-Runtime-{RUNTIME_VERSION}.zip',[])]+[(name,'LibertyPatrol-'+name+'-0.1.zip',sorted(REQUIRES[name])) for name in ORDER]
+
+
+def prepare(args,output,name):
+ """Check the toolchain, then create the empty staging folder output/name with runtime/."""
+ output=output.resolve();cache=args.cache.resolve()
  cache.mkdir(parents=True,exist_ok=True);output.mkdir(parents=True,exist_ok=True)
- for name in ('gcc','g++','windres'):tool(name)
+ tool('gcc')
  cython_command(args.cython)
- stage=output/'LibertyPatrol-Setup'
+ dotnet=dotnet_command(args.dotnet)
+ stage=output/name
  if stage.exists():raise ValueError('Output staging folder already exists; use a new output directory.')
- stage.mkdir();(stage/'payloads').mkdir();(stage/'runtime').mkdir();(stage/'defaults').mkdir()
+ stage.mkdir();(stage/'runtime').mkdir()
+ return stage,cache,dotnet
+
+
+def stage_runtimes(stage,cache,args,workers):
+ """The pinned Python with Pillow, the compiled workers and the .NET runtime, with their licences."""
+ runtime=download(PYTHON_URL,args.python_embed.resolve() if args.python_embed else cache/'python-3.14.10-embed.zip',PYTHON_SHA)
+ with zipfile.ZipFile(runtime) as archive:
+  for item in archive.infolist():
+   if Path(item.filename).name!=item.filename:raise ValueError('Unexpected bundled Python archive path.')
+   (stage/'runtime'/item.filename).write_bytes(archive.read(item))
+ (stage/'runtime/python314._pth').write_text('python314.zip\n.\n..\nLib/site-packages\n',newline='\n')
+ vendor_pillow(stage,cache)
+ compile_workers(stage,cache,args.cython,workers)
+ stage_dotnet(stage,cache)
+ (stage/'runtime/Barlow-OFL.txt').write_bytes((WPF/'Ui/Fonts/OFL.txt').read_bytes())
+
+
+def launcher(stage,name,program,title):
+ """installer/launch-linux.sh set to start program."""
+ script=(ROOT/'installer/launch-linux.sh').read_text()
+ for old,new in (('PROGRAM=LibertyPatrol-Setup.exe\n','PROGRAM='+program+'\n'),("TITLE='Liberty Patrol Setup'\n",f"TITLE='{title}'\n")):
+  if script.count(old)!=1:raise ValueError('installer/launch-linux.sh lacks its PROGRAM or TITLE line.')
+  script=script.replace(old,new)
+ (stage/name).write_text(script,newline='\n')
+ os.chmod(stage/name,0o755)
+
+
+def host_files(stage):
+ """Files each worker run checks first. Payloads, launchers and the .NET runtime are left out: the
+ program checking them already runs on that runtime, and the inventory lists its hashes."""
+ return [(path.relative_to(stage).as_posix(),digest(path)) for path in sorted(stage.rglob('*'))
+  if path.is_file() and 'payloads' not in path.parts and path.suffix!='.sh' and not path.relative_to(stage).as_posix().startswith(DOTNET_FOLDER+'/')]
+
+
+def signing(args):
+ """(certificate, key) to sign with, or None."""
+ if args.self_sign:return create_signing_key(args.cache.resolve()/'signing')
+ if args.sign_cert:return args.sign_cert.resolve(),args.sign_key.resolve()
+ return None
+
+
+def build_program(args,dotnet,stage,project,program,title,members,files,properties=()):
+ """Publish project with a Generated.cs of members (C# source lines) and the host-file hashes, then sign it."""
+ hashes=',\n  '.join(f'new({json.dumps(name)}, {json.dumps(value)})' for name,value in files)
+ with tempfile.TemporaryDirectory(prefix='lp-'+project.lower()+'-compile-') as temporary:
+  temporary=Path(temporary)
+  generated=temporary/'Generated.cs'
+  generated.write_text(f'// Written by tools/{Path(sys.argv[0]).name} for one build.\nnamespace LibertyPatrol.Setup;\n\nstatic class Generated\n{{\n'
+   +''.join(' '+line+'\n' for line in members)+f' public static readonly HostFile[] HostFiles =\n [\n  {hashes}\n ];\n}}\n',newline='\n')
+  publish(dotnet,project,generated,temporary/project,temporary/'artifacts',properties)
+  shutil.copy2(temporary/project/program,stage/program)
+ identity=signing(args)
+ if identity:
+  cert,key=identity;signed_exe=stage/'signed.exe'
+  subprocess.run([str(args.signer),'sign','-certs',str(cert),'-key',str(key),'-h','sha256','-n',title,'-in',str(stage/program),'-out',str(signed_exe)],check=True)
+  signed_exe.replace(stage/program)
+  subprocess.run([str(args.signer),'verify','-CAfile',str(cert),'-in',str(stage/program)],check=True)
+  shutil.copy2(cert,stage/'Installer-Signing-Certificate.pem')
+ return identity is not None
+
+
+def finish(stage,archive_path,report_name,signed,extra=None):
+ """Write the inventory, the ZIP of stage, its verification report and SHA256SUMS.txt."""
+ files=[p for p in sorted(stage.rglob('*')) if p.is_file()]
+ inventory=[{'path':p.relative_to(stage).as_posix(),'sha256':digest(p),'bytes':p.stat().st_size} for p in files]
+ (stage/'INSTALLER-INVENTORY.json').write_text(json.dumps(inventory,indent=2)+'\n',newline='\n')
+ with zipfile.ZipFile(archive_path,'w',zipfile.ZIP_DEFLATED,compresslevel=9) as archive:
+  for path in sorted(stage.rglob('*')):
+   if path.is_file():
+    info=zipfile.ZipInfo.from_file(path,path.relative_to(stage.parent))
+    # Windows has no execute bit, so mark the Linux launcher executable here.
+    if path.suffix=='.sh':info.external_attr=0o100755<<16
+    archive.writestr(info,path.read_bytes(),zipfile.ZIP_DEFLATED,9)
+ with zipfile.ZipFile(archive_path) as archive:
+  if archive.testzip():raise ValueError('ZIP integrity failure: '+archive_path.name)
+ output=archive_path.parent
+ report={'utc':datetime.now(timezone.utc).isoformat(),'selfSigned':signed,'nativeWindowsVerified':False,
+  'archives':[{'file':archive_path.name,'bytes':archive_path.stat().st_size,'sha256':digest(archive_path)}],**(extra or {})}
+ (output/report_name).write_text(json.dumps(report,indent=2)+'\n')
+ (output/'SHA256SUMS.txt').write_text(''.join(row['sha256']+'  '+row['file']+'\n' for row in report['archives']))
+ print(json.dumps(report,indent=2));return report
+
+
+def build(args):
+ source=args.source.resolve()
+ release=RELEASE.resolve();output=args.output.resolve()
+ if output!=release and release not in output.parents:raise ValueError(f'Keep installers under {RELEASE.relative_to(ROOT)}.')
+ stage,cache,dotnet=prepare(args,output,'LibertyPatrol-Setup')
+ (stage/'payloads').mkdir();(stage/'defaults').mkdir()
  components=[]
- names=[('runtime',f'LibertyPatrol-Runtime-{RUNTIME_VERSION}.zip',[])]+[(name,'LibertyPatrol-'+name+'-0.1.zip',sorted(REQUIRES[name])) for name in ORDER]
+ names=core_archives()
  names.append(('lp.compat.libertycityplates',LCP_ARCHIVE,['lp.patrol']))
  for identifier,filename,required in names:
   path=source/filename
@@ -162,67 +314,40 @@ def build(args):
   documents={name:archive.read(name) for name in ('LICENSE.txt','CUSTOMISATION.txt','CHANGELOG.txt')}
  (stage/'LibertyPatrol-LICENSE.txt').write_bytes(documents['LICENSE.txt'])
  (stage/'defaults/LibertyPatrol.ini').write_bytes(defaults)
- config={'coreVersion':CORE_VERSION,'runtimeVersion':RUNTIME_VERSION,'keyUrl':DOWNLOAD_BASE_URL.removesuffix('/api/v1')+'/key',
+ site=DOWNLOAD_BASE_URL.removesuffix('/api/v1')
+ config={'coreVersion':CORE_VERSION,'runtimeVersion':RUNTIME_VERSION,'keyUrl':site+'/key',
   'downloadBaseUrl':DOWNLOAD_BASE_URL,
   'runtime':components[0],'components':components[1:],'defaultsSha256':hashlib.sha256(defaults).hexdigest()}
  (stage/'setup-manifest.json').write_text(json.dumps(config,indent=2)+'\n',newline='\n')
- runtime=download(PYTHON_URL,args.python_embed.resolve() if args.python_embed else cache/'python-3.14.10-embed.zip',PYTHON_SHA)
- with zipfile.ZipFile(runtime) as archive:
-  for item in archive.infolist():
-   if Path(item.filename).name!=item.filename:raise ValueError('Unexpected bundled Python archive path.')
-   (stage/'runtime'/item.filename).write_bytes(archive.read(item))
- (stage/'runtime/python314._pth').write_text('python314.zip\n.\n..\nLib/site-packages\n',newline='\n')
- vendor_pillow(stage,cache)
- compile_workers(stage,cache,args.cython)
- shutil.copy2(ROOT/'installer/launch-linux.sh',stage/'install-linux.sh')
- os.chmod(stage/'install-linux.sh',0o755)
- host_files=[]
- for path in sorted(stage.rglob('*')):
-  if path.is_file() and 'payloads' not in path.parts and path.suffix not in ('.sh',):
-   host_files.append((path.relative_to(stage).as_posix(),digest(path)))
- with tempfile.TemporaryDirectory(prefix='lp-setup-compile-') as temporary:
-  generated=Path(temporary)/'Generated.h'
-  rows=[]
-  for component in components[1:]:
-   deps='{'+','.join(json.dumps(x) for x in component['required'])+'}'
-   rows.append('{'+json.dumps(component['id'])+','+json.dumps(component['label'])+','+deps+','+str(component['additional']).lower()+'}')
-  hashes=','.join('{L'+json.dumps(name)+','+json.dumps(value)+'}' for name,value in host_files)
-  generated.write_text('#pragma once\ninline constexpr wchar_t keyUrl[]=L'+json.dumps(config['keyUrl'])+';\ninline const lp::setup::Catalog catalog={'+','.join(rows)+'};\nstruct HostFile{const wchar_t* name;const char* hash;};\ninline const HostFile hostFiles[]={'+hashes+'};\n')
-  resource=Path(temporary)/'setup.rc'
-  resource.write_text('1 24 '+json.dumps((ROOT/'installer/setup.manifest').as_posix())+'\n')
-  resource_object=Path(temporary)/'setup-res.o'
-  subprocess.run([tool('windres'),'-i',str(resource),'-o',str(resource_object)],check=True)
-  command=[tool('g++'),'-std=c++20','-O2','-Wall','-Wextra','-Werror','-municode','-mwindows','-static','-s','-I'+str(ROOT/'installer'),'-I'+temporary,str(ROOT/'installer/Main.cpp'),'-o',str(stage/'LibertyPatrol-Setup.exe'),'-lole32','-lshell32','-luuid','-lcomctl32','-lbcrypt','-lgdi32']
-  command.insert(command.index('-o'),str(resource_object))
-  subprocess.run(command,check=True)
- signed=False
- if args.self_sign or args.sign_cert:
-  cert,key=create_signing_key(cache/'signing') if args.self_sign else (args.sign_cert.resolve(),args.sign_key.resolve())
-  signed_exe=stage/'setup-signed.exe'
-  subprocess.run([str(args.signer),'sign','-certs',str(cert),'-key',str(key),'-h','sha256','-n','Liberty Patrol Setup','-in',str(stage/'LibertyPatrol-Setup.exe'),'-out',str(signed_exe)],check=True)
-  signed_exe.replace(stage/'LibertyPatrol-Setup.exe')
-  subprocess.run([str(args.signer),'verify','-CAfile',str(cert),'-in',str(stage/'LibertyPatrol-Setup.exe')],check=True)
-  shutil.copy2(cert,stage/'Installer-Signing-Certificate.pem');signed=True
+ stage_runtimes(stage,cache,args,WORKERS)
+ launcher(stage,LAUNCHER,SETUP,'Liberty Patrol Setup')
+ catalog=',\n  '.join(f'new({json.dumps(c["id"])}, {json.dumps(c["label"])}, [{", ".join(json.dumps(x) for x in c["required"])}], {str(c["additional"]).lower()})'
+  for c in components[1:])
+ signed=build_program(args,dotnet,stage,'Setup',SETUP,'Liberty Patrol Setup',
+  [f'public const string KeyUrl = {json.dumps(config["keyUrl"])};',f'public static readonly Component[] Catalog =\n [\n  {catalog}\n ];'],host_files(stage))
  shutil.copy2(ROOT/'docs/distribution/Setup-README.txt',stage/'README.txt')
  for name in ('CUSTOMISATION.txt','CHANGELOG.txt'):(stage/name).write_bytes(documents[name])
- files=[p for p in sorted(stage.rglob('*')) if p.is_file()]
- inventory=[{'path':p.relative_to(stage).as_posix(),'sha256':digest(p),'bytes':p.stat().st_size} for p in files]
- (stage/'INSTALLER-INVENTORY.json').write_text(json.dumps(inventory,indent=2)+'\n',newline='\n')
- installer=output/f'LibertyPatrol-Setup-{CORE_VERSION}.zip'
- with zipfile.ZipFile(installer,'w',zipfile.ZIP_DEFLATED,compresslevel=9) as archive:
-  for path in sorted(stage.rglob('*')):
-   if path.is_file():
-    info=zipfile.ZipInfo.from_file(path,path.relative_to(stage.parent))
-    # Windows has no execute bit, so mark the Linux launcher executable here.
-    if path.suffix=='.sh':info.external_attr=0o100755<<16
-    archive.writestr(info,path.read_bytes(),zipfile.ZIP_DEFLATED,9)
- with zipfile.ZipFile(installer) as archive:
-  if archive.testzip():raise ValueError('Installer ZIP integrity failure.')
- report={'utc':datetime.now(timezone.utc).isoformat(),'selfSigned':signed,'nativeWindowsVerified':False,
-  'archives':[{'file':installer.name,'bytes':installer.stat().st_size,'sha256':digest(installer)}],'components':components}
- (output/'installer-verification.json').write_text(json.dumps(report,indent=2)+'\n')
- (output/'SHA256SUMS.txt').write_text(''.join(row['sha256']+'  '+row['file']+'\n' for row in report['archives']))
- print(json.dumps(report,indent=2));return report
+ return finish(stage,output/f'LibertyPatrol-Setup-{CORE_VERSION}.zip','installer-verification.json',signed,{'components':components})
+
+
+def add_options(parser):
+ """Options both packagers take."""
+ parser.add_argument('--cache',type=Path,default=Path.home()/'.cache/libertypatrol-installer-build')
+ parser.add_argument('--python-embed',type=Path)
+ parser.add_argument('--self-sign',action='store_true')
+ parser.add_argument('--cython',help='Cython 3.2 executable. Default: cython on PATH, then python -m cython.')
+ parser.add_argument('--dotnet',type=Path,default=Path.home()/'.cache/lp-dotnet'/('dotnet.exe' if os.name=='nt' else 'dotnet'),
+  help=f'.NET SDK {DOTNET_SDK} dotnet executable (default: ~/.cache/lp-dotnet).')
+ parser.add_argument('--sign-cert',type=Path)
+ parser.add_argument('--sign-key',type=Path)
+ parser.add_argument('--signer',default='osslsigncode')
+
+
+def run(parser,build):
+ args=parser.parse_args()
+ if bool(args.sign_cert)!=bool(args.sign_key):parser.error('--sign-cert and --sign-key must be supplied together')
+ try:build(args)
+ except (OSError,ValueError,subprocess.CalledProcessError,zipfile.BadZipFile) as error:parser.exit(1,'Packaging failed: '+str(error)+'\n')
 
 
 def main():
@@ -230,16 +355,7 @@ def main():
  parser.add_argument('--source',type=Path,default=RELEASE,help='Directory containing the matching manual archives.')
  parser.add_argument('--lcp',type=Path,default=RELEASE/LCP_ARCHIVE,help='Optional LibertyCityPlates archive, checked against LCP_SHA.')
  parser.add_argument('--output',type=Path,default=RELEASE/'installer-candidate')
- parser.add_argument('--cache',type=Path,default=Path.home()/'.cache/libertypatrol-installer-build')
- parser.add_argument('--python-embed',type=Path)
- parser.add_argument('--self-sign',action='store_true')
- parser.add_argument('--cython',help='Cython 3.2 executable. Default: cython on PATH, then python -m cython.')
- parser.add_argument('--sign-cert',type=Path)
- parser.add_argument('--sign-key',type=Path)
- parser.add_argument('--signer',default='osslsigncode')
- args=parser.parse_args()
- if bool(args.sign_cert)!=bool(args.sign_key):parser.error('--sign-cert and --sign-key must be supplied together')
- try:build(args)
- except (OSError,ValueError,subprocess.CalledProcessError,zipfile.BadZipFile) as error:parser.exit(1,'Installer packaging failed: '+str(error)+'\n')
+ add_options(parser)
+ run(parser,build)
 
 if __name__=='__main__':main()

@@ -1,18 +1,18 @@
 LIBERTY PATROL SETUP
-Core 0.6.3 | Runtime 0.6 | Official feature modules 0.1
+Core 0.6.4 | Runtime 0.6 | Official feature modules 0.1
 
 Use setup to install Liberty Patrol or change which Core features are enabled.
-It includes the Core files. The Fleet vehicle pack is a separate manual download.
-Core needs no key. Additional-module downloads need an internet connection and a
-valid Liberty Patrol key.
+Core needs no key. Additional-module downloads need an internet connection and
+a valid Liberty Patrol key.
 
 Before you start
-Use GTA IV Complete Edition 1.2.0.59, base GTA IV. Install FusionFix and a working
-ASI loader first. Close GTA and back up your modded game folder.
+Use GTA IV Complete Edition 1.2.0.59, base GTA IV. Install FusionFix and a
+working ASI loader first. Close GTA and back up your modded game folder.
 
 Extract the complete setup ZIP to a writable folder before running it. Keep the
 executable with its runtime, defaults and payloads folders. You do not
-need to install Python or .NET.
+need to install Python or .NET. Setup needs 64-bit Windows 10 or later, or
+a 64-bit Wine prefix on Linux.
 
 Install on Windows
 Run LibertyPatrol-Setup.exe from the extracted folder. Choose your game folder,
@@ -82,11 +82,19 @@ old Data as part of a binary rollback.
 Windows can show an unknown-publisher or SmartScreen warning. Check that the
 archive came from a source you trust before continuing.
 
-Additional vehicle profiles do not install vehicle models. Install Fleet or
-separately obtained addon vehicles using their own instructions. The LCP
-compatibility addon also requires LibertyCityPlates from its author's download.
-When you install that addon, Setup extracts matching plate artwork from your
-installed libertycityplates.wtd. It adds missing images only and keeps yours.
+Vehicles
+Setup contains no vehicles. Add vehicle mods and emergency lights with the
+Liberty Patrol Addon Vehicle Manager, a separate download.
+
+Liberty Patrol's IMG files are in update/1LibertyPatrol, so they take priority
+over most other mods' copies. Setup moves them from the old update/LibertyPatrol
+folder and leaves other mods' files there.
+
+The LCP compatibility addon requires LibertyCityPlates from its author's
+download. When you install that addon, Setup extracts matching plate artwork
+from your installed libertycityplates.wtd. It adds missing images only and keeps
+yours.
 
 Read CHANGELOG.txt for changes and LibertyPatrol-LICENSE.txt for Core's terms.
 Third-party components retain the licences included in their own folders.
+The Barlow font licence is runtime/Barlow-OFL.txt.

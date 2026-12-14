@@ -1,0 +1,26 @@
+<Project>
+  <!-- A program: a framework-dependent single file that uses the .NET runtime shipped in runtime\dotnet. -->
+  <PropertyGroup >
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <AppHostRelativeDotNet>runtime\dotnet</AppHostRelativeDotNet>
+    <AppHostDotNetSearch>AppRelative</AppHostDotNetSearch>
+    <ApplicationManifest>$(MSBuildThisFileDirectory)app.manifest</ApplicationManifest>
+    <RollForward>LatestPatch</RollForward>
+    <GenerateRuntimeConfigurationFiles>true</GenerateRuntimeConfigurationFiles>
+  </PropertyGroup>
+  <ItemGroup >
+    <ProjectReference Include="$(MSBuildThisFileDirectory)Ui/Ui.csproj" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)Core/Core.csproj" />
+    <!-- tools/package_installer.py writes the catalog, URLs and host-file hashes of each build. -->
+    <Compile Include="$(LpGenerated)" Link="Generated.cs" Condition="'$(LpGenerated)' != ''" />
+  </ItemGroup>
+  <Target Name="LpRequireGenerated" BeforeTargets="CoreCompile" Condition="'$(LpGenerated)' == ''">
+    <Error Text="Build with tools/package_installer.py, or pass -p:LpGenerated=path/to/Generated.cs." />
+  </Target>
+</Project>
